@@ -1,0 +1,67 @@
+using System.Xml.Linq;
+using OrderFlow.Models;
+
+namespace OrderFlow.Persistence;
+
+public class XmlReportBuilder
+{
+    public XDocument BuildReport(IEnumerable<Order> orders)
+    {
+        var list = orders.ToList();
+
+        var byStatus = list
+            .GroupBy(o => o.Status)
+            .Select(g => new XElement("status",
+                new XAttribute("name", g.Key),
+                new XAttribute("count", g.Count()),
+                new XAttribute("revenue", g.Sum(x => x.TotalAmount))
+            ));
+
+        var byCustomer = list
+            .GroupBy(o => o.CustomerId)
+            .Select(g => new XElement("customer",
+                new XAttribute("id", g.Key),
+                new XAttribute("orderCount", g.Count()),
+                new XAttribute("totalSpent", g.Sum(x => x.TotalAmount)),
+                new XElement("orders",
+                    g.Select(o => new XElement("orderRef",
+                        new XAttribute("id", o.Id),
+                        new XAttribute("total", o.TotalAmount)
+                    ))
+                )
+            ));
+
+        var report = new XDocument(
+            new XElement("report",
+                new XAttribute("generated", DateTime.Now),
+
+                new XElement("summary",
+                    new XAttribute("totalOrders", list.Count),
+                    new XAttribute("totalRevenue", list.Sum(o => o.TotalAmount))
+                ),
+
+                new XElement("byStatus", byStatus),
+                new XElement("byCustomer", byCustomer)
+            )
+        );
+
+        return report;
+    }
+
+    public async Task SaveReportAsync(XDocument report, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+        await using var stream = new FileStream(path, FileMode.Create);
+        await report.SaveAsync(stream, SaveOptions.None, default);
+    }
+
+    public async Task<IEnumerable<int>> FindHighValueOrderIdsAsync(string path, decimal threshold)
+    {
+        var doc = XDocument.Load(path);
+
+        return doc.Descendants("orderRef")
+            .Where(x => (decimal)x.Attribute("total")! > threshold)
+            .Select(x => (int)x.Attribute("id")!);
+    }
+}
